@@ -9,7 +9,7 @@ Grandma's cards, Mom's cookbook, and everything we've saved since, in one place 
 - **Your own box, plus family boxes.** Everyone gets a private "My recipes" box. Family boxes are shared, and you can be in several. Any recipe can be copied from one box to another, photos included. To copy many at once, tap **Select**, pick recipes (or **Select all** after filtering), then **Copy to…**. Recipes already copied there are skipped.
 - **Photograph a paper recipe.** Take a photo of a handwritten card or a cookbook page and the app reads it straight away. It keeps the cook's own wording ("1 stick oleo") and marks unclear words with `[?]`. The photo of the original is saved next to the typed version.
 - **Details filled in for you.** When it reads a recipe, the app also picks a category, suggests tags (main ingredient, course, cuisine, holiday, cooking method, diet), and estimates servings and time if the card doesn't say. Anyone can change these or add their own tags. A typed-in recipe can get the same suggestions with one button.
-- **Paste from Facebook, Pinterest or a website.** The app pulls out just the recipe and leaves out the life story and ads.
+- **Add from a link.** Paste a recipe page's address and the app opens the page, types up the recipe (leaving out the life story and ads) and saves the page's photo as the cover. Most recipe sites include structured recipe data, which is read directly. A few sites block outside readers, and Facebook and Instagram need you signed in; for those, paste the post's text instead.
 - **Type it in** by hand.
 - **Photos on any recipe**: the finished dish, the original card, up to 6. The first one is the picture on the recipe card, and you can pick which one goes first.
 - **Family memories** on every recipe ("Grandma made this every Easter"). In family boxes, every recipe shows who added it.
@@ -48,6 +48,7 @@ Built the same way as [Bookshelf](https://github.com/bensim123/bookshelf-app):
 | Sign-in | Firebase Authentication (Google, Microsoft, email and password). Same Firebase project as Bookshelf (`bookshelf-9a848`), so the same accounts work. |
 | Data | Cloud Firestore |
 | AI | Groq through the Bookshelf Cloudflare Worker (`calm-butterfly-1f95`). `qwen/qwen3.8-27b` reads photos and `openai/gpt-oss-20b` reads pasted text. |
+| Recipe links | Pages are opened through the Jina reader (`r.jina.ai`) and photos through `images.weserv.nl`, because browsers can't open other sites directly. Only the public page or photo address is sent. |
 
 ### Firestore layout
 
