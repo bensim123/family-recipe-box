@@ -453,13 +453,13 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
     <button class="close" type="button" data-close aria-label="Close">×</button>
     <h2 id="eTitle">Add a recipe</h2>
     <div class="tabs" role="tablist" id="modeTabs">
-      <button class="tab" role="tab" type="button" data-mode="photo" aria-selected="true"><strong>Photo of a card or page</strong><small>Reads the handwriting for you</small></button>
+      <button class="tab" role="tab" type="button" data-mode="photo" aria-selected="true"><strong>Photo of a card or page</strong><small>Cards, cookbooks or screenshots</small></button>
       <button class="tab" role="tab" type="button" data-mode="paste" aria-selected="false"><strong>From the web</strong><small>Paste a link to a recipe</small></button>
       <button class="tab" role="tab" type="button" data-mode="type" aria-selected="false"><strong>Type it in</strong><small>Fill in the card yourself</small></button>
     </div>
 
     <div class="panel" id="photoPanel">
-      <p style="margin:0">Photograph a handwritten card or a cookbook page and the app types it up. Front and back of a card, or both pages of a spread. Lay it flat in good light.</p>
+      <p style="margin:0">Photograph a handwritten card or a cookbook page, or add screenshots of a recipe from Facebook or another app, and the app types it up. Add the front and back of a card, both pages of a spread, or every screenshot of a long post. Lay cards flat in good light.</p>
       <div class="actions"><label class="btn primary" for="photoInput">Take or choose photos</label><button class="btn" id="readBtn" type="button">Read it for me</button></div>
     </div>
 
@@ -575,7 +575,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
   const MAX_AI_IMAGES = 3;   // photos the reader looks at in one go
   const MAX_PHOTOS = 6;      // photos kept per recipe
   const TEXT_MODEL   = "openai/gpt-oss-20b";
-  const APP_VERSION  = "1.6";
+  const APP_VERSION  = "1.6.1";
 
   firebase.initializeApp(FIREBASE_CONFIG);
   const auth = firebase.auth();
@@ -1388,7 +1388,10 @@ ${META}`;
     const btn = $("#readBtn"); btn.disabled = true; setAi("Reading the card… this takes about 20 seconds.");
     try {
       const v = await askAI(VISION_MODEL, [
-        { type: "text", text: `You are helping a family preserve its recipes. The attached photo(s) show one recipe: a handwritten recipe card, a page from an old family cookbook, or a printed clipping. Several photos are parts of the same recipe (front and back, or two pages).
+        { type: "text", text: `You are helping a family preserve its recipes. The attached photo(s) show one recipe: a handwritten recipe card, a page from an old family cookbook, a printed clipping, or a phone screenshot of a recipe on Facebook, Pinterest or a website. Several photos are parts of the same recipe (front and back, two pages, or screenshots scrolled down a post).
+Screenshots often overlap: list each ingredient and step only once, in order. Ignore the phone's status bar, app buttons, "Write a comment", like counts, reply links and other people's comments.
+If no title is written, make up a short plain one from the ingredients (for example "Chocolate Cobbler").
+Also add "origin": one of "card", "cookbook", "facebook", "pinterest", "web" for where the recipe was photographed or screenshotted from.
 Transcribe it faithfully. Keep the cook's own wording, abbreviations and measurements (c., T., tsp., oleo, "a pinch") exactly as written. Do not modernize or correct it. If a word is hard to read, give your best guess followed by [?].
 Put anything that isn't an ingredient or a step into "notes", word for word: margin notes, "from the kitchen of…", dedications, oven temperatures written off to the side, crossed-out changes.
 If the card names who it is from (e.g. "Aunt Ruth's"), put that in "sourceDetail". Never invent ingredients or steps that aren't on the card.
@@ -1397,7 +1400,9 @@ ${SHAPE}` },
         ...imgs.map((url) => ({ type: "image_url", image_url: { url } })),
       ]);
       applyAi(v);
-      setAi("Done. Read it over, fix anything it got wrong, and add your own tags. Then save.", "ok");
+      const origin = String(v.origin || "").toLowerCase();
+      if (["facebook", "pinterest", "web"].includes(origin) && ["grandma", "mom", "family", "other"].includes($("#fSource").value)) $("#fSource").value = origin;
+      setAi("Done. Read it over, fix anything it got wrong, then save.", "ok");
     } catch (err) { console.error(err); setAi(aiError(err), "err"); }
     btn.disabled = false;
   }
