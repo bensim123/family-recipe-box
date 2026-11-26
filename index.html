@@ -160,6 +160,25 @@ dialog::backdrop { background: rgba(10,14,20,.55); }
 .mem .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: .8rem; text-decoration: underline; padding: 0 4px; }
 .memform { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .memform input { flex: 1 1 220px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.notice { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; background: var(--red-soft); border-left: 4px solid var(--red); }
+.notice .ntext { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.05rem; }
+.notice .nmeta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 6px; font-size: .85rem; color: var(--muted); }
+.notice .x { border: 0; background: none; color: inherit; cursor: pointer; text-decoration: underline; padding: 0; font: inherit; }
+.notice.empty { background: none; border: 1px dashed var(--line); padding: 8px 12px; }
+.notice textarea { width: 100%; min-height: 70px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; box-sizing: border-box; }
+.notice .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.notice .row small { margin-right: auto; color: var(--muted); }
+.cmts { display: grid; gap: 12px; }
+.cmt { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.cmt.mine { border-color: var(--rule); }
+.cmt .head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: .85rem; color: var(--muted); }
+.cmt .head strong { color: var(--ink); font-size: .95rem; }
+.cmt .body { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+.cmt .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: .8rem; text-decoration: underline; padding: 0 4px; }
+.cmtform { display: grid; gap: 8px; margin-top: 10px; }
+.cmtform textarea { width: 100%; min-height: 64px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; box-sizing: border-box; }
+.cmtform .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cmtform .row small { color: var(--muted); margin-right: auto; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); align-items: center; }
 .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--red); }
 
@@ -407,6 +426,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
         <button class="btn primary" id="addBtn" type="button">+ Add a recipe</button>
       </div>
     </header>
+    <aside id="boxNotice" class="notice" aria-label="Message from the box owner" hidden></aside>
 
     <section id="main" tabindex="-1" aria-labelledby="recipesH">
     <h2 class="sr-only" id="recipesH">Recipes</h2>
@@ -534,7 +554,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
   <button class="close" type="button" data-close aria-label="Close">×</button>
   <h2 id="nTitle">Notifications</h2>
   <ul class="feed" id="feed"></ul>
-  <p class="status" id="feedEmpty" hidden>Nothing new yet. When family members join your boxes, add recipes or share memories, it shows up here.</p>
+  <p class="status" id="feedEmpty" hidden>Nothing new yet. When family members join your boxes, add recipes, share memories or comment, it shows up here.</p>
   <p style="margin-top:16px"><button class="linkbtn" type="button" id="notifPrefsBtn">Choose what you're notified about</button></p>
 </div></dialog>
 
@@ -575,7 +595,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
   const MAX_AI_IMAGES = 3;   // photos the reader looks at in one go
   const MAX_PHOTOS = 6;      // photos kept per recipe
   const TEXT_MODEL   = "openai/gpt-oss-20b";
-  const APP_VERSION  = "1.6.2";
+  const APP_VERSION  = "1.7";
 
   firebase.initializeApp(FIREBASE_CONFIG);
   const auth = firebase.auth();
@@ -633,7 +653,8 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
   let me = null;            // firebase user
   let box = null;           // { id, ...data }
   let boxes = [];
-  let recipes = [], memories = [];
+  let recipes = [], memories = [], comments = [];
+  let editingComment = null;   // id of the comment being edited
   let unsub = [];
   let filterSrc = "all", openId = null, editingId = null;
   let selecting = false, selected = new Set(), copyingMany = false;
@@ -795,6 +816,58 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
     }, (e) => { console.error(e); $("#loading").textContent = "Couldn't load your recipe boxes. Reload to try again."; show("loading"); });
   }
 
+  // ─── owner's message at the top of a shared box ────────────────────────────
+  let editingNotice = false;
+  const noticeOf = (b) => { const n = b && b.notice; return n && typeof n === "object" && typeof n.text === "string" && n.text.trim() ? { text: str(n.text, 1000), byName: str(n.byName, 100), at: n.at } : null; };
+  const noticeKey = (n) => String(tsToDate(n.at)?.getTime() || n.text.length);
+  function drawNotice() {
+    const host = $("#boxNotice");
+    if (!box || isPersonal(box)) { host.hidden = true; editingNotice = false; return; }
+    if (host.contains(document.activeElement) && editingNotice) return;   // don't wipe a message being typed
+    const n = noticeOf(box), owner = isOwner();
+    host.classList.remove("empty");
+    if (owner && editingNotice) {
+      const ta = el("textarea", { maxlength: "1000", "aria-label": "Message for everyone in this box", placeholder: "For example: Bring your favorite pie to Thanksgiving! Or: Please add Grandma's cards by Sunday." });
+      ta.value = n ? n.text : "";
+      const tell = el("input", { type: "checkbox", checked: true });
+      fill(host, el("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        const text = ta.value.trim();
+        if (!text) { ta.focus(); return; }
+        try {
+          await boxRef().update({ notice: { text, by: me.uid, byName: myName(), at: FV.serverTimestamp() } });
+          if (tell.checked) logActivity(box.id, { type: "notice", text: text.slice(0, 140) });
+          editingNotice = false; toast("Message posted"); drawNotice();
+        } catch (err) { console.error(err); toast("Couldn't post the message."); }
+      } }, el("label", { class: "section-label", style: "display:block;margin:0 0 6px", text: n ? "Change the message" : "Post a message for everyone" }), ta,
+        el("div", { class: "row" }, el("label", { style: "display:flex;gap:6px;align-items:center;margin-right:auto" }, tell, "Notify the family"),
+          el("button", { class: "btn", type: "button", text: "Cancel", onclick: () => { editingNotice = false; drawNotice(); } }),
+          el("button", { class: "btn primary", type: "submit", text: "Post" }))));
+      host.hidden = false; setTimeout(() => ta.focus(), 0);
+      return;
+    }
+    if (!n) {
+      if (!owner) { host.hidden = true; return; }
+      host.classList.add("empty");
+      fill(host, el("button", { class: "x", type: "button", text: "📌 Post a message at the top for everyone in this box", onclick: () => { editingNotice = true; drawNotice(); } }));
+      host.hidden = false; return;
+    }
+    if (!owner && prefs.hiddenNotices[box.id] === noticeKey(n)) { host.hidden = true; return; }
+    const when = tsToDate(n.at);
+    fill(host, el("div", { class: "ntext", text: n.text }),
+      el("div", { class: "nmeta" },
+        el("span", { text: `📌 ${n.byName || "The box owner"}${when ? " · " + ago(when) : ""}` }),
+        owner ? [el("button", { class: "x", type: "button", text: "Edit", onclick: () => { editingNotice = true; drawNotice(); } }),
+          el("button", { class: "x", type: "button", text: "Remove", onclick: async () => {
+            if (!confirm("Remove this message for everyone?")) return;
+            try { await boxRef().update({ notice: FV.delete() }); toast("Message removed"); } catch { toast("Couldn't remove it."); }
+          } })]
+          : el("button", { class: "x", type: "button", text: "Hide", "aria-label": "Hide this message until it changes", onclick: () => {
+            prefs.hiddenNotices = { ...prefs.hiddenNotices, [box.id]: noticeKey(n) }; savePrefs({ hiddenNotices: prefs.hiddenNotices }); drawNotice();
+          } })));
+    host.hidden = false;
+  }
+
   function drawBoxChrome() {
     if (!box) return;
     $("#boxTitle").textContent = boxLabel(box);
@@ -802,7 +875,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
     const n = (box.members || []).length;
     $("#boxSub").textContent = isPersonal(box)
       ? "Only you can see these. Copy any recipe into a family box to share it."
-      : `Shared with ${n} ${n === 1 ? "person" : "people"}. Anyone in the box can add a recipe or a memory.`;
+      : `Shared with ${n} ${n === 1 ? "person" : "people"}. Anyone in the box can add recipes, memories and comments.`;
     $("#familyBtn").textContent = isPersonal(box) ? "Box options" : "Family & settings";
     $("#emptyInvite").textContent = isPersonal(box) ? "Start a family box" : "Invite the family";
     $("#emptyTitle").textContent = isPersonal(box) ? "Your recipe box is ready for its first card" : "The family box is ready for its first card";
@@ -817,6 +890,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
     }
     if ($("#familyDlg").open) drawFamily();
     if (openId) renderDetail();
+    drawNotice();
     drawHere();
   }
   const nameFixed = new Set();
@@ -847,7 +921,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
     btn.disabled = false;
   });
 
-  function stopListening() { unsub.forEach((f) => { try { f(); } catch {} }); unsub = []; recipes = []; memories = []; photoCache.clear(); }
+  function stopListening() { unsub.forEach((f) => { try { f(); } catch {} }); unsub = []; recipes = []; memories = []; comments = []; editingComment = null; photoCache.clear(); }
 
   function openBox(id, keepHash) {
     const b = boxes.find((x) => x.id === id);
@@ -883,7 +957,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
       }).sort((a, b) => a.title.localeCompare(b.title));
       recipesReady = true;
       renderGrid();
-      if (openId && !document.activeElement?.closest?.(".memform")) renderDetail();
+      if (openId && !document.activeElement?.closest?.(".memform, .cmtform")) renderDetail();
       if (firstRecipes) { firstRecipes = false; fromHash(); }
     }, (e) => { clearTimeout(slow); console.error(e); $("#boxLoading").textContent = "Couldn't load the recipes. Reload to try again."; }));
 
@@ -891,6 +965,13 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
       memories = snap.docs.map((d) => { const v = d.data() || {}; return { id: d.id, recipeId: str(v.recipeId, 200), text: str(v.text, 1000), by: str(v.by, 200), byName: str(v.byName, 100), createdAt: v.createdAt }; });
       if (openId && !document.activeElement?.closest?.(".memform")) renderDetail();
     }, () => {}));
+
+    if (!isPersonal(box)) unsub.push(ref.collection("comments").onSnapshot((snap) => {
+      comments = snap.docs.map((d) => { const v = d.data() || {}; return { id: d.id, recipeId: str(v.recipeId, 200), text: str(v.text, 1000), by: str(v.by, 200),
+        byName: str(v.byName, 100), createdAt: v.createdAt, editedAt: v.editedAt || null }; });
+      renderGridIfReady();
+      if (openId && !document.activeElement?.closest?.(".cmtform, .memform, .rate")) renderDetail();
+    }, (e) => console.error(e)));
   }
   const boxRef = () => fs.doc("recipeBoxes/" + box.id);
 
@@ -1201,9 +1282,67 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
                 (m.by === me.uid || isOwner()) ? el("button", { class: "x", type: "button", text: "remove", onclick: () => boxRef().collection("memories").doc(m.id).delete().catch(() => toast("Couldn't remove it.")) }) : null)))
               : el("div", { class: "who", text: "No memories yet. Add who used to make this, or when." })),
           memForm,
+          isPersonal(box) ? null : commentsSection(r),
           el("div", { class: "facts", style: "margin-top:18px" }, `Added by ${nameOf(r.addedBy, r.addedByName)}${fmtDate(r.createdAt) ? " on " + fmtDate(r.createdAt) : ""}` +
             (r.copiedFrom ? ` · copied from ${r.copiedFrom.boxName || "another box"}${r.copiedFrom.addedByName && r.copiedFrom.addedByName !== r.addedByName ? ", where " + r.copiedFrom.addedByName + " added it" : ""}` : "")),
           actions)));
+  }
+  // ─── comments (shared boxes) ───────────────────────────────────────────────
+  const commentsFor = (rid) => comments.filter((c) => c.recipeId === rid).sort((a, b) => (tsToDate(a.createdAt) || Date.now()) - (tsToDate(b.createdAt) || Date.now()));
+  function commentsSection(r) {
+    const list = commentsFor(r.id);
+    const ref = boxRef().collection("comments");
+    const box1 = el("textarea", { id: "cmtText", maxlength: "1000", rows: "2", placeholder: "Ask a question, share a tip, say how it turned out…", "aria-label": "Write a comment" });
+    const count = el("small", { "aria-live": "polite" });
+    const post = el("button", { class: "btn primary", type: "submit", text: "Post" });
+    const showCount = () => { const n = box1.value.length; count.textContent = n > 800 ? `${1000 - n} characters left` : ""; };
+    box1.addEventListener("input", showCount);
+    const form = el("form", { class: "cmtform", onsubmit: async (e) => {
+      e.preventDefault();
+      const text = box1.value.trim(); if (!text) { box1.focus(); return; }
+      post.disabled = true;
+      try {
+        await ref.add({ recipeId: r.id, text, by: me.uid, byName: myName(), createdAt: FV.serverTimestamp() });
+        // Tell whoever added the recipe and everyone already in the conversation.
+        const to = [...new Set([r.addedBy, ...list.map((c) => c.by)])].filter((u) => u && u !== me.uid).slice(0, 50);
+        logActivity(box.id, { type: "comment", recipeId: r.id, title: r.title, text: text.slice(0, 140), recipeBy: r.addedBy, to });
+        box1.value = ""; box1.blur(); toast("Comment posted");
+        renderDetail();
+      } catch (err) { console.error(err); toast("Couldn't post that comment. Please try again."); post.disabled = false; }
+    } }, box1, el("div", { class: "row" }, count, post));
+    box1.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); } });
+
+    const one = (c) => {
+      const mine = c.by === me.uid;
+      if (editingComment === c.id && mine) {
+        const ta = el("textarea", { maxlength: "1000", rows: "3", "aria-label": "Edit your comment" }); ta.value = c.text;
+        const ef = el("form", { class: "cmtform", onsubmit: async (e) => {
+          e.preventDefault();
+          const text = ta.value.trim(); if (!text) return;
+          try { await ref.doc(c.id).update({ text, editedAt: FV.serverTimestamp() }); editingComment = null; renderDetail(); toast("Comment updated"); }
+          catch { toast("Couldn't save that change."); }
+        } }, ta, el("div", { class: "row" }, el("small"),
+          el("button", { class: "btn", type: "button", text: "Cancel", onclick: () => { editingComment = null; renderDetail(); } }),
+          el("button", { class: "btn primary", type: "submit", text: "Save" })));
+        setTimeout(() => ta.focus(), 0);
+        return el("li", { class: "cmt mine" }, ef);
+      }
+      const when = tsToDate(c.createdAt);
+      return el("li", { class: "cmt" + (mine ? " mine" : "") },
+        el("div", { class: "head" }, el("strong", { text: mine ? "You" : nameOf(c.by, c.byName) }),
+          el("span", { text: when ? ago(when) : "just now", title: when ? when.toLocaleString() : "" }),
+          c.editedAt ? el("span", { text: "(edited)" }) : null,
+          mine ? el("button", { class: "x", type: "button", text: "edit", "aria-label": "Edit your comment", onclick: () => { editingComment = c.id; renderDetail(); } }) : null,
+          (mine || isOwner()) ? el("button", { class: "x", type: "button", text: "delete", "aria-label": mine ? "Delete your comment" : `Delete ${nameOf(c.by, c.byName)}'s comment`,
+            onclick: () => { if (confirm("Delete this comment?")) ref.doc(c.id).delete().catch(() => toast("Couldn't delete it.")); } }) : null),
+        el("div", { class: "body", text: c.text }));
+    };
+    return [
+      el("div", { class: "section-label", id: "comments", text: list.length ? `Comments (${list.length})` : "Comments" }),
+      list.length ? el("ul", { class: "cmts", style: "list-style:none;padding:0;margin:0" }, list.map(one))
+        : el("p", { class: "status", style: "margin:0", text: "No comments yet. Ask a question or tell the family how it went." }),
+      form,
+    ];
   }
   function ingredientsBlock(r) {
     const metric = prefs.view.metric;
@@ -1234,6 +1373,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
       const batch = fs.batch();
       batch.delete(ref.collection("recipes").doc(r.id));
       for (const m of memories.filter((m) => m.recipeId === r.id && (m.by === me.uid || isOwner()))) batch.delete(ref.collection("memories").doc(m.id));
+      for (const c of comments.filter((c) => c.recipeId === r.id && (c.by === me.uid || isOwner()))) batch.delete(ref.collection("comments").doc(c.id));
       await batch.commit();
       for (const pid of r.photoIds) ref.collection("photos").doc(pid).delete().catch(() => {});
       ref.collection("ratings").doc(`${r.id}_${me.uid}`).delete().catch(() => {});
@@ -1812,7 +1952,8 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
       for (const r of recipes) for (const pid of r.photoIds) photos[pid] = await getPhoto(pid);
       const out = { app: "Family Recipe Box", version: APP_VERSION, exportedAt: new Date().toISOString(), box: boxLabel(box),
         recipes: recipes.map(({ thumb, ...r }) => ({ ...r, createdAt: tsToDate(r.createdAt)?.toISOString() || null })),
-        memories: memories.map((m) => ({ ...m, createdAt: tsToDate(m.createdAt)?.toISOString() || null })), photos };
+        memories: memories.map((m) => ({ ...m, createdAt: tsToDate(m.createdAt)?.toISOString() || null })),
+        comments: comments.map((c) => ({ ...c, createdAt: tsToDate(c.createdAt)?.toISOString() || null, editedAt: tsToDate(c.editedAt)?.toISOString() || null })), photos };
       const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json" });
       const a = el("a", { href: URL.createObjectURL(blob), download: `recipe-box-backup-${new Date().toISOString().slice(0, 10)}.json` });
       document.body.append(a); a.click(); a.remove();
@@ -1822,12 +1963,12 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
 
   // ─── your settings: look, notifications, privacy ───────────────────────────
   const THEME_DEFAULT = { mode: "system", accent: "red", text: "normal", motion: "system" };
-  const NOTIFY_DEFAULT = { join: "app", recipe: "app", memory: "app" };
+  const NOTIFY_DEFAULT = { join: "app", recipe: "app", memory: "app", comment: "app", notice: "app" };
   const MODES = [["system", "Match my device"], ["light", "Light"], ["dark", "Dark"], ["contrast", "High contrast"]];
   const ACCENTS = [["red", "Recipe red", "#B33636"], ["blue", "Blue", "#2D5C9C"], ["green", "Green", "#2C6847"], ["plum", "Plum", "#7A3B7E"], ["teal", "Teal", "#1D6669"], ["amber", "Amber", "#88560F"]];
   const SIZES = [["normal", "Standard"], ["large", "Large"], ["xl", "Extra large"]];
   const LEVELS = [["off", "Off"], ["app", "In the app"], ["device", "In the app and on this device"]];
-  const EVENTS = [["join", "Someone joins a box you own"], ["recipe", "New recipes in a family box"], ["memory", "A memory is shared on a recipe you added"]];
+  const EVENTS = [["join", "Someone joins a box you own"], ["recipe", "New recipes in a family box"], ["memory", "A memory is shared on a recipe you added"], ["comment", "Someone comments on a recipe you added or commented on"], ["notice", "A box owner posts a message for everyone"]];
   const pick = (v, opts, d) => (opts.some((o) => o[0] === v) ? v : d);
   function cleanTheme(t) {
     t = t && typeof t === "object" ? t : {};
@@ -1839,7 +1980,7 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
     for (const [k] of EVENTS) out[k] = pick(n[k], LEVELS, NOTIFY_DEFAULT[k]);
     return out;
   }
-  let prefs = { theme: cleanTheme((() => { try { return JSON.parse(lsGet("rb_theme") || "{}"); } catch { return {}; } })()), notify: { ...NOTIFY_DEFAULT }, muted: [], showActive: true, seenAt: null,
+  let prefs = { theme: cleanTheme((() => { try { return JSON.parse(lsGet("rb_theme") || "{}"); } catch { return {}; } })()), notify: { ...NOTIFY_DEFAULT }, muted: [], showActive: true, seenAt: null, hiddenNotices: {},
     favorites: [], recent: [], shopping: [], savedViews: [],
     view: { layout: "cards", sort: "az", favOnly: false, metric: false, group: "none", tags: [] },
     cook: { read: true, voice: "", rate: 1, listen: false } };
@@ -1866,6 +2007,8 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
       prefs.notify = cleanNotify(v.notify);
       prefs.muted = Array.isArray(v.muted) ? v.muted.filter((x) => typeof x === "string") : [];
       prefs.showActive = v.showActive !== false;
+      prefs.hiddenNotices = Object.fromEntries(Object.entries(v.hiddenNotices && typeof v.hiddenNotices === "object" ? v.hiddenNotices : {})
+        .filter(([k, x]) => typeof x === "string" && k.length < 200).slice(0, 100));
       if (v.seenAt && typeof v.seenAt.toDate === "function") prefs.seenAt = v.seenAt;
       prefs.favorites = Array.isArray(v.favorites) ? v.favorites.filter((x) => typeof x === "string").slice(0, 500) : [];
       prefs.recent = Array.isArray(v.recent) ? v.recent.filter((x) => typeof x === "string").slice(0, 30) : [];
@@ -1874,7 +2017,7 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
       prefs.savedViews = cleanSaved(v.savedViews);
       const c = v.cook && typeof v.cook === "object" ? v.cook : {};
       prefs.cook = { read: c.read !== false, voice: str(c.voice, 200), rate: [0.8, 1, 1.2].includes(c.rate) ? c.rate : 1, listen: c.listen === true };
-      prefsLoaded = true;
+      prefsLoaded = true; drawNotice();
       drawViewControls(); drawShopBadge(); renderGridIfReady();
       if (shopDlg.open && !shopDlg.contains(document.activeElement)) drawShopping();
       syncActivity(); drawBell();
@@ -2015,7 +2158,8 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
     return { id, boxId, type: str(v.type, 10), by: str(v.by, 200), byName: str(v.byName, 100) || "Someone", createdAt: v.createdAt,
       count: Math.max(1, Math.min(10000, +v.count || 1)), titles: Array.isArray(v.titles) ? v.titles.slice(0, 5).map((x) => str(x, 200)) : [],
       recipeIds: Array.isArray(v.recipeIds) ? v.recipeIds.slice(0, 20).map((x) => str(x, 100)) : [],
-      recipeId: str(v.recipeId, 100), title: str(v.title, 200), text: str(v.text, 160), recipeBy: str(v.recipeBy, 200) };
+      recipeId: str(v.recipeId, 100), title: str(v.title, 200), text: str(v.text, 160), recipeBy: str(v.recipeBy, 200),
+      to: Array.isArray(v.to) ? v.to.slice(0, 50).map((x) => str(x, 200)) : [] };
   }
   function levelFor(a) {
     const b = boxes.find((x) => x.id === a.boxId);
@@ -2023,12 +2167,16 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
     if (a.type === "join") return b.ownerUid === me.uid ? prefs.notify.join : "off";
     if (a.type === "recipe") return prefs.notify.recipe;
     if (a.type === "memory") return a.recipeBy === me.uid ? prefs.notify.memory : "off";
+    if (a.type === "notice") return prefs.notify.notice;
+    if (a.type === "comment") return a.recipeBy === me.uid || a.to.includes(me.uid) ? prefs.notify.comment : "off";
     return "off";
   }
   function actText(a) {
     const b = boxes.find((x) => x.id === a.boxId);
     const where = boxLabel(b);
     if (a.type === "join") return `${a.byName} joined ${where}`;
+    if (a.type === "notice") return `${a.byName} posted a message in ${where}${a.text ? `: “${a.text}”` : ""}`;
+    if (a.type === "comment") return `${a.byName} commented on ${a.title || "a recipe"}${a.text ? `: “${a.text}”` : ""}`;
     if (a.type === "memory") return `${a.byName} shared a memory on ${a.title || "a recipe"}${a.text ? `: “${a.text}”` : ""}`;
     if (a.count === 1) return `${a.byName} added ${a.titles[0] || "a recipe"} to ${where}`;
     return `${a.byName} added ${a.count} recipes to ${where}` + (a.titles.length ? ` (${a.titles.slice(0, 3).join(", ")}${a.count > 3 ? "…" : ""})` : "");
@@ -2381,7 +2529,7 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
   }
   function statLine(r) {
     const f = famInfo(r.id), v = boxViews.get(r.id) || 0;
-    const bits = [isFav(r.id) ? "♥ Favorite" : "", f.avg ? `★ ${f.avg.toFixed(1)}` : "", f.made ? `made ${f.made}×` : "", v && prefs.view.sort === "views" ? `${v} view${v === 1 ? "" : "s"}` : ""].filter(Boolean);
+    const bits = [isFav(r.id) ? "♥ Favorite" : "", f.avg ? `★ ${f.avg.toFixed(1)}` : "", f.made ? `made ${f.made}×` : "", (() => { const n = comments.reduce((k, c) => k + (c.recipeId === r.id), 0); return n ? `💬 ${n}` : ""; })(), v && prefs.view.sort === "views" ? `${v} view${v === 1 ? "" : "s"}` : ""].filter(Boolean);
     return bits.length ? el("div", { class: "meta statline", text: bits.join(" · ") }) : null;
   }
 
@@ -2434,7 +2582,7 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
       }
       boxRatings = m;
       renderGridIfReady();
-      if (openId && !document.activeElement?.closest?.(".rate, .memform")) renderDetail();
+      if (openId && !document.activeElement?.closest?.(".rate, .memform, .cmtform")) renderDetail();
     }, (e) => console.error(e)));
   }
   function noteView(r) {

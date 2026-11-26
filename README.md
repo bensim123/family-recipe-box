@@ -13,6 +13,8 @@ Grandma's cards, Mom's cookbook, and everything we've saved since, in one place 
 - **Type it in** by hand.
 - **Photos on any recipe**: the finished dish, the original card, up to 6. The first one is the picture on the recipe card, and you can pick which one goes first.
 - **Family memories** on every recipe ("Grandma made this every Easter"). In family boxes, every recipe shows who added it.
+- **Comments** on recipes in family boxes: ask a question, share a tip, say how it turned out. You can edit or delete your own comments, and the box owner can delete any. Recipe cards show how many comments each has.
+- **A message from the owner** at the top of a family box ("Thanksgiving is at our house this year!"). Only the owner can post, change or remove it. Members can hide it, and it comes back when the owner posts something new.
 - **Favorites:** a heart on any recipe, a ♥ Favorites filter, and a **My favorites** list that spans all your boxes.
 - **Your own views:** Cards, List or Photos layout; sort A to Z, newest, most viewed, recently viewed by you, family favorites, recently made, or not made in a while; filter by several tags at once; group by category, tag, source or who added it. Save any combination as a named view (for example "Christmas baking") and tap it to switch back. Views are private to each person.
 - **Scale & convert:** make ½×, 2× or 3× a recipe, or switch to metric (grams for flour, sugar and butter; ml for liquids). The card's own wording stays under each changed line.
@@ -21,12 +23,12 @@ Grandma's cards, Mom's cookbook, and everything we've saved since, in one place 
 - **Cook mode:** one step at a time in big type. It reads each step aloud with the device's own voice (pick the voice and speed), offers timers when a step mentions a time, keeps the screen on, and works hands-free with "next", "back", "repeat", "ingredients", "start timer" and "stop" in browsers that support speech recognition (Chrome, Edge and Safari).
 - Search by name, ingredient, tag or note. Filter by where a recipe came from or by category. Tap a tag to see every recipe with it.
 - Keep the screen on while cooking, and tick off ingredients as you go.
-- **Notifications.** The bell at the top lists what's new in your family boxes: someone joined a box you own, new recipes, and memories shared on recipes you added. In **Your settings**, choose for each one: off, in the app, or in the app plus an alert on this device. You can also mute a box.
+- **Notifications.** The bell at the top lists what's new in your family boxes: someone joined a box you own, new recipes, memories shared on recipes you added, comments on recipes you added or commented on, and new messages from a box owner. In **Your settings**, choose for each one: off, in the app, or in the app plus an alert on this device. You can also mute a box.
 - **Who's here now.** Family boxes show who has the app open right now, and the member list shows when each person was last active. Anyone can turn this off for themselves.
 - **Your own look.** Light, dark, high contrast, or match the device; six colors; three text sizes; reduce motion. It follows your account to other devices, and **Reset to the default look** puts it back.
 - **Check for updates** in Your settings, like Bookshelf. The app also checks quietly and offers **Update now** when a new version is live.
 - Built to WCAG 2.1 AA: checked with axe in every theme and color, keyboard-friendly, with a skip link and screen-reader labels.
-- Download a backup of a box (recipes, memories and photos) as a JSON file, and import one into any box.
+- Download a backup of a box (recipes, memories, comments and photos) as a JSON file, and import one into any box.
 - Add it to an iPhone home screen from Safari (Share → Add to Home Screen).
 
 ## How the family joins
@@ -53,20 +55,21 @@ Built the same way as [Bookshelf](https://github.com/bensim123/bookshelf-app):
 ### Firestore layout
 
 ```
-recipeBoxes/{boxId}                 name, ownerUid, members[], memberNames{uid: name}, personal, inviteCode
+recipeBoxes/{boxId}                 name, ownerUid, members[], memberNames{uid: name}, personal, inviteCode, notice{text, by, byName, at}
                                     (each person's private box has id p_<uid> and personal: true)
 recipeBoxes/{boxId}/recipes/{id}    title, source, sourceDetail, category, url, servings, time,
                                     ingredients[], steps[], notes, tags[], photoIds[], thumb (small JPEG data URL),
                                     addedBy, addedByName, createdAt, updatedAt, updatedBy,
                                     copiedFrom{boxId, recipeId, boxName, addedByName}, importedFrom
 recipeBoxes/{boxId}/memories/{id}   recipeId, text, by, byName, createdAt
+recipeBoxes/{boxId}/comments/{id}   recipeId, text, by, byName, createdAt, editedAt
 recipeBoxes/{boxId}/photos/{id}     data (JPEG data URL, under 850 KB), by, createdAt
-recipeBoxes/{boxId}/activity/{id}   type (join | recipe | memory), by, byName, createdAt, and recipeIds/titles/count
+recipeBoxes/{boxId}/activity/{id}   type (join | recipe | memory | comment | notice), by, byName, createdAt, and recipeIds/titles/count, to[] (who a comment is for)
                                     or recipeId/title/text/recipeBy
 recipeBoxes/{boxId}/presence/{uid}  name, at, here
 recipeBoxes/{boxId}/ratings/{recipeId}_{uid}  recipeId, by, byName, stars (0-5), note, made[YYYY-MM-DD], updatedAt
 recipeBoxes/{boxId}/stats/{recipeId}         views (goes up by one), lastViewed
-recipeUsers/{uid}                   theme{mode, accent, text, motion}, notify{join, recipe, memory}, muted[], showActive, seenAt,
+recipeUsers/{uid}                   theme{mode, accent, text, motion}, notify{join, recipe, memory, comment, notice}, hiddenNotices{boxId: key}, muted[], showActive, seenAt,
                                     favorites["boxId/recipeId"], recent[], view{layout, sort, group, tags, favOnly, metric},
                                     savedViews[], shopping[], cook{read, voice, rate, listen}
 ```
@@ -75,7 +78,7 @@ Photos are stored in Firestore as compressed JPEGs, so Firebase Storage and the 
 
 ## Setup (one time)
 
-1. **Add the database rules.** Firebase Console → project `bookshelf-9a848` → Firestore Database → Rules. Paste the contents of [`firestore.recipe-box-addon.rules`](firestore.recipe-box-addon.rules) just above the last two closing braces `}` `}` of the rules that are already there, then click **Publish**. This leaves the live Bookshelf rules untouched. **When the add-on changes** (1.4 added notifications, presence and settings; 1.5 added ratings and view counts), delete the old block, from its `FAMILY RECIPE BOX: ADD-ON` line down to just above the last two closing braces, and paste the new one in its place. ([`firestore.rules`](firestore.rules) shows the complete combined file, but its Bookshelf half is copied from Bookshelf's DEPLOY_README and may be older than what's live.)
+1. **Add the database rules.** Firebase Console → project `bookshelf-9a848` → Firestore Database → Rules. Paste the contents of [`firestore.recipe-box-addon.rules`](firestore.recipe-box-addon.rules) just above the last two closing braces `}` `}` of the rules that are already there, then click **Publish**. This leaves the live Bookshelf rules untouched. **When the add-on changes** (1.4 added notifications, presence and settings; 1.5 added ratings and view counts; 1.7 added comments and the owner's message), delete the old block, from its `FAMILY RECIPE BOX: ADD-ON` line down to just above the last two closing braces, and paste the new one in its place. ([`firestore.rules`](firestore.rules) shows the complete combined file, but its Bookshelf half is copied from Bookshelf's DEPLOY_README and may be older than what's live.)
 2. **Microsoft sign-in** works only if it is already turned on for Bookshelf. Nothing else changes in Firebase. `bensim123.github.io` is already an authorized domain, and the Cloudflare Worker already accepts requests from it.
 3. **Turn on GitHub Pages** for this repository: branch `main`, folder `/` (root).
 

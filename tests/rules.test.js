@@ -228,6 +228,62 @@ describe("personal settings", () => {
   });
 });
 
+describe("comments", () => {
+  const C = "recipeBoxes/fam/comments";
+  const mk = (uid, extra = {}) => ({ recipeId: "r_alice", text: "Can I use margarine?", by: uid, byName: "x", createdAt: serverTimestamp(), ...extra });
+  test("members can comment as themselves and read the thread", async () => {
+    await assertSucceeds(addDoc(collection(db(BOB), C), mk(BOB)));
+    await assertSucceeds(getDocs(collection(db(ALICE), C)));
+  });
+  test("outsiders can't read or comment", async () => {
+    await assertFails(getDocs(collection(db(CAROL), C)));
+    await assertFails(addDoc(collection(db(CAROL), C), mk(CAROL)));
+  });
+  test("no commenting as someone else, empty, too long, extra fields or a made-up time", async () => {
+    await assertFails(addDoc(collection(db(BOB), C), mk(ALICE)));
+    await assertFails(addDoc(collection(db(BOB), C), mk(BOB, { text: "" })));
+    await assertFails(addDoc(collection(db(BOB), C), mk(BOB, { text: "x".repeat(1001) })));
+    await assertFails(addDoc(collection(db(BOB), C), mk(BOB, { pinned: true })));
+    await assertFails(addDoc(collection(db(BOB), C), mk(BOB, { createdAt: new Date(2000, 0, 1) })));
+  });
+  test("people can edit only their own words", async () => {
+    const ref = await addDoc(collection(db(BOB), C), mk(BOB));
+    await assertSucceeds(updateDoc(doc(db(BOB), ref.path), { text: "Never mind, it worked!", editedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(db(BOB), ref.path), { by: ALICE, editedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(db(BOB), ref.path), { recipeId: "r_bob", editedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(db(ALICE), ref.path), { text: "edited by the owner", editedAt: serverTimestamp() }));
+  });
+  test("authors and the box owner can delete; other members can't", async () => {
+    const a = await addDoc(collection(db(BOB), C), mk(BOB));
+    const b = await addDoc(collection(db(BOB), C), mk(BOB));
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "recipeBoxes/fam"), { members: [ALICE, BOB, CAROL] }));
+    await assertFails(deleteDoc(doc(db(CAROL), a.path)));
+    await assertSucceeds(deleteDoc(doc(db(BOB), a.path)));
+    await assertSucceeds(deleteDoc(doc(db(ALICE), b.path)));
+  });
+  test("comment notifications can name who to tell", async () => {
+    await assertSucceeds(addDoc(collection(db(BOB), "recipeBoxes/fam/activity"), { type: "comment", by: BOB, byName: "Bob", createdAt: serverTimestamp(), recipeId: "r_alice", title: "Fudge", text: "hi", recipeBy: ALICE, to: [ALICE] }));
+    await assertFails(addDoc(collection(db(BOB), "recipeBoxes/fam/activity"), { type: "comment", by: BOB, byName: "Bob", createdAt: serverTimestamp(), to: Array(51).fill("x") }));
+  });
+});
+
+describe("owner's message", () => {
+  test("the owner can post, change and remove a message", async () => {
+    await assertSucceeds(updateDoc(doc(db(ALICE), "recipeBoxes/fam"), { notice: { text: "Pies for Thanksgiving!", by: ALICE, byName: "Alice", at: serverTimestamp() } }));
+    await assertSucceeds(updateDoc(doc(db(ALICE), "recipeBoxes/fam"), { notice: deleteField() }));
+  });
+  test("it can't be too long", async () => {
+    await assertFails(updateDoc(doc(db(ALICE), "recipeBoxes/fam"), { notice: { text: "x".repeat(1001) } }));
+  });
+  test("members can't post or change it", async () => {
+    await assertFails(updateDoc(doc(db(BOB), "recipeBoxes/fam"), { notice: { text: "hi", by: BOB } }));
+  });
+  test("only the owner can send the 'new message' notification", async () => {
+    await assertSucceeds(addDoc(collection(db(ALICE), "recipeBoxes/fam/activity"), { type: "notice", by: ALICE, byName: "Alice", createdAt: serverTimestamp(), text: "hi" }));
+    await assertFails(addDoc(collection(db(BOB), "recipeBoxes/fam/activity"), { type: "notice", by: BOB, byName: "Bob", createdAt: serverTimestamp(), text: "hi" }));
+  });
+});
+
 describe("Bookshelf rules alongside", () => {
   test("Bookshelf users still reach their own library and nobody else's", async () => {
     await assertSucceeds(setDoc(doc(db(ALICE), "users/alice"), { goal: 12 }));

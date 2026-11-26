@@ -72,9 +72,12 @@ service cloud.firestore {
               && request.resource.data.inviteCode.size() >= 16)
         );
 
-      // The owner can rename the box, change the invite code, or remove people.
+      // The owner can rename the box, change the invite code, remove people, or post a
+      // message at the top of the box (notice: { text, by, byName, at }).
       // A private box always keeps exactly one member: its owner.
       allow update: if rbSignedIn() && resource.data.ownerUid == request.auth.uid
+        && (!('notice' in request.resource.data)
+            || (request.resource.data.notice.text is string && request.resource.data.notice.text.size() <= 1000))
         && request.resource.data.ownerUid == resource.data.ownerUid
         && request.auth.uid in request.resource.data.members
         && rbIsPersonal(request.resource.data) == rbIsPersonal(resource.data)
@@ -119,6 +122,26 @@ service cloud.firestore {
         allow delete: if rbIsMember(boxId) && (resource.data.by == request.auth.uid || rbIsOwner(boxId));
       }
 
+      // Comments on a recipe in a family box. Anyone in the box can comment, edit their own
+      // words, and delete their own; the box owner can delete any comment.
+      match /comments/{commentId} {
+        allow read: if rbIsMember(boxId);
+        allow create: if rbIsMember(boxId)
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.keys().hasOnly(['recipeId', 'text', 'by', 'byName', 'createdAt'])
+          && request.resource.data.recipeId is string
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+        allow update: if rbIsMember(boxId)
+          && resource.data.by == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+          && request.resource.data.editedAt == request.time;
+        allow delete: if rbIsMember(boxId) && (resource.data.by == request.auth.uid || rbIsOwner(boxId));
+      }
+
       // Photos of the original cards, stored as compressed JPEG data URLs (< 1 MB each).
       match /photos/{photoId} {
         allow read: if rbIsMember(boxId);
@@ -128,15 +151,18 @@ service cloud.firestore {
         allow delete: if rbIsMember(boxId) && (resource.data.by == request.auth.uid || rbIsOwner(boxId));
       }
 
-      // Activity feed for notifications: someone joined, added recipes, or shared a memory.
+      // Activity feed for notifications: someone joined, added recipes, shared a memory or commented,
+      // or the owner posted a message.
       // Written by the person who did it, as themselves, stamped with the server's time.
       match /activity/{activityId} {
         allow read: if rbIsMember(boxId);
         allow create: if rbIsMember(boxId)
           && request.resource.data.by == request.auth.uid
-          && request.resource.data.type in ['join', 'recipe', 'memory']
+          && request.resource.data.type in ['join', 'recipe', 'memory', 'comment', 'notice']
+          && (request.resource.data.type != 'notice' || rbIsOwner(boxId))
+          && request.resource.data.get('to', []) is list && request.resource.data.get('to', []).size() <= 50
           && request.resource.data.createdAt == request.time
-          && request.resource.data.keys().hasOnly(['type', 'by', 'byName', 'createdAt', 'recipeIds', 'titles', 'count', 'recipeId', 'title', 'text', 'recipeBy']);
+          && request.resource.data.keys().hasOnly(['type', 'by', 'byName', 'createdAt', 'recipeIds', 'titles', 'count', 'recipeId', 'title', 'text', 'recipeBy', 'to']);
         allow update: if false;
         allow delete: if rbIsMember(boxId) && (resource.data.by == request.auth.uid || rbIsOwner(boxId));
       }
