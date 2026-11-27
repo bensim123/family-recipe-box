@@ -98,6 +98,21 @@ describe("invite links", () => {
     await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { members: [CAROL], "memberNames.carol": "Carol", joinCode: CODE }));
     await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { members: arrayUnion(CAROL), "memberNames.alice": "Not Alice", joinCode: CODE }));
   });
+  test("joining records who used the link, for yourself only", async () => {
+    const at = serverTimestamp();
+    await assertSucceeds(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { members: arrayUnion(CAROL), "memberNames.carol": "Carol", joinCode: CODE, "joinLog.carol": { name: "Carol", at, code: CODE } }));
+    const s = await getDoc(doc(db(ALICE), "recipeBoxes/fam"));
+    if (s.data().joinLog.carol.name !== "Carol") throw new Error("owner should see the join record");
+  });
+  test("the join record can't be faked", async () => {
+    const base = { members: arrayUnion(CAROL), "memberNames.carol": "Carol", joinCode: CODE };
+    await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { ...base, "joinLog.dave": { name: "Dave", at: serverTimestamp(), code: CODE } }));
+    await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { ...base, "joinLog.carol": { name: "Carol", at: new Date(2020, 0, 1), code: CODE } }));
+    await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { ...base, "joinLog.carol": { name: "Carol", at: serverTimestamp(), code: "somethingelseentirely" } }));
+    await assertFails(updateDoc(doc(db(CAROL), "recipeBoxes/fam"), { ...base, "joinLog.carol": { name: "Carol", at: serverTimestamp(), code: CODE, extra: 1 } }));
+    // A member can't touch the record later.
+    await assertFails(updateDoc(doc(db(BOB), "recipeBoxes/fam"), { "joinLog.bob": { name: "Bob", at: serverTimestamp(), code: CODE } }));
+  });
   test("after the owner makes a new link, the old one stops working", async () => {
     await assertSucceeds(updateDoc(doc(db(ALICE), "recipeBoxes/fam"), { inviteCode: "newnewnewnewnewnewnew" }));
     await assertFails(join(CAROL, CODE));

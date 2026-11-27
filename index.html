@@ -595,7 +595,7 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
   const MAX_AI_IMAGES = 3;   // photos the reader looks at in one go
   const MAX_PHOTOS = 6;      // photos kept per recipe
   const TEXT_MODEL   = "openai/gpt-oss-20b";
-  const APP_VERSION  = "1.7";
+  const APP_VERSION  = "1.8";
 
   firebase.initializeApp(FIREBASE_CONFIG);
   const auth = firebase.auth();
@@ -780,11 +780,17 @@ dialog.cook { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh
 
   async function joinBox({ boxId, code }) {
     try {
-      await fs.doc("recipeBoxes/" + boxId).update({
+      const join = {
         members: FV.arrayUnion(me.uid),
         ["memberNames." + me.uid]: myName(),
         joinCode: code,
-      });
+      };
+      // Also leave a record for the owner of who used the link and when.
+      try { await fs.doc("recipeBoxes/" + boxId).update({ ...join, ["joinLog." + me.uid]: { name: myName().slice(0, 100), at: FV.serverTimestamp(), code } }); }
+      catch (e) {
+        // Older database rules don't know about the record yet: join without it.
+        if (e && e.code === "permission-denied") await fs.doc("recipeBoxes/" + boxId).update(join); else throw e;
+      }
       lsSet("rb_box", boxId);
       logActivity(boxId, { type: "join" });   // lets the box's owner know
       toast("You've joined the family recipe box");
@@ -1878,6 +1884,10 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
           try { await boxRef().update({ members: FV.arrayRemove(uid), ["memberNames." + uid]: FV.delete() }); toast("Removed from the box"); } catch { toast("Couldn't remove them."); }
         } }) : null))),
       owner && !personal ? [
+        el("div", { class: "section-label", text: "Who's used the invite link" }),
+        el("div", { id: "linkUsers" }, linkUsersList()),
+      ] : null,
+      owner && !personal ? [
         el("div", { class: "section-label", text: "Box name" }),
         el("form", { class: "copyrow", onsubmit: async (e) => { e.preventDefault(); const v = $("#renameInput").value.trim(); if (!v) return; try { await boxRef().update({ name: v }); toast("Renamed"); } catch { toast("Couldn't rename it."); } } },
           el("input", { id: "renameInput", value: box.name || "", maxlength: "80", "aria-label": "Box name" }), el("button", { class: "btn", type: "submit", text: "Rename" })),
@@ -1890,6 +1900,45 @@ ${JSON.stringify({ title, ingredients: $("#fIngredients").value, directions: $("
         el("p", { class: "status", id: "importStatus", "aria-live": "polite" }),
         !owner && !personal ? el("button", { class: "btn ghost danger", type: "button", text: "Leave this recipe box", onclick: leaveBox }) : null,
         el("button", { class: "btn ghost", type: "button", text: "Your settings: look, notifications, sign out", onclick: () => { familyDlg.close(); openMe(); } })));
+  }
+
+  // Who has used this box's invite link. Joins are recorded on the box (1.8 and later);
+  // earlier joins come from the "joined" notifications, loaded once when the owner opens this.
+  const pastJoins = new Map();   // boxId -> [{uid, name, at}] | "loading"
+  function linkUsersList() {
+    const id = box.id;
+    if (!pastJoins.has(id)) {
+      pastJoins.set(id, "loading");
+      fs.collection(`recipeBoxes/${id}/activity`).where("type", "==", "join").get().then((snap) => {
+        pastJoins.set(id, snap.docs.map((d) => d.data()).map((a) => ({ uid: a.by, name: a.byName, at: tsToDate(a.createdAt) })));
+      }).catch((e) => { console.error(e); pastJoins.set(id, []); }).finally(() => {
+        const box_ = $("#linkUsers");
+        if (box_ && box && box.id === id) fill(box_, linkUsersList());
+      });
+    }
+    const people = new Map();   // uid -> {name, at, code}
+    const past = pastJoins.get(id);
+    if (Array.isArray(past)) for (const j of past) {
+      if (!j.uid || j.uid === box.ownerUid) continue;
+      const had = people.get(j.uid);
+      if (!had || (j.at && (!had.at || j.at > had.at))) people.set(j.uid, { name: j.name, at: j.at });
+    }
+    for (const [uid, j] of Object.entries(box.joinLog || {})) {
+      if (!j || uid === box.ownerUid) continue;
+      const at = tsToDate(j.at), had = people.get(uid);
+      if (!had || !had.at || !at || at >= had.at) people.set(uid, { name: j.name, at, code: j.code });
+      else had.code = had.code || j.code;
+    }
+    if (!people.size) return el("p", { class: "status", text: past === "loading" ? "Checking…" : "Nobody has used the link yet." });
+    const rows = [...people.entries()].sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+    const fmt = (d) => d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "";
+    return el("ul", { class: "people" }, ...rows.map(([uid, j]) => {
+      const inBox = (box.members || []).includes(uid);
+      const bits = [j.at ? "joined " + fmt(j.at) : "joined", j.code ? (j.code === box.inviteCode ? "with the current link" : "with an older link") : "", inBox ? "" : "no longer in the box"].filter(Boolean);
+      return el("li", {}, el("span", { class: "who" },
+        el("span", { text: (box.memberNames || {})[uid] || j.name || "Family member" }),
+        el("span", { class: "seen", text: bits.join(" · ") })));
+    }));
   }
 
   async function leaveBox() {

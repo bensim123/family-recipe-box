@@ -34,7 +34,7 @@ Grandma's cards, Mom's cookbook, and everything we've saved since, in one place 
 ## How the family joins
 
 1. Someone starts a family box with **+ Family box**.
-2. **Family & settings → Copy link** gives an invite link.
+2. **Family & settings → Copy link** gives an invite link. The same panel shows the owner who has used the link, when, and whether it was the current link or an older one.
 3. Family members open the link and sign in with Google, Microsoft or an email address. They're in.
 
 The owner can make a new link, which stops the old one from working, and can remove people.
@@ -55,7 +55,7 @@ Built the same way as [Bookshelf](https://github.com/bensim123/bookshelf-app):
 ### Firestore layout
 
 ```
-recipeBoxes/{boxId}                 name, ownerUid, members[], memberNames{uid: name}, personal, inviteCode, notice{text, by, byName, at}
+recipeBoxes/{boxId}                 name, ownerUid, members[], memberNames{uid: name}, personal, inviteCode, joinCode, joinLog{uid: {name, at, code}}, notice{text, by, byName, at}
                                     (each person's private box has id p_<uid> and personal: true)
 recipeBoxes/{boxId}/recipes/{id}    title, source, sourceDetail, category, url, servings, time,
                                     ingredients[], steps[], notes, tags[], photoIds[], thumb (small JPEG data URL),
@@ -78,7 +78,7 @@ Photos are stored in Firestore as compressed JPEGs, so Firebase Storage and the 
 
 ## Setup (one time)
 
-1. **Add the database rules.** Firebase Console → project `bookshelf-9a848` → Firestore Database → Rules. Paste the contents of [`firestore.recipe-box-addon.rules`](firestore.recipe-box-addon.rules) just above the last two closing braces `}` `}` of the rules that are already there, then click **Publish**. This leaves the live Bookshelf rules untouched. **When the add-on changes** (1.4 added notifications, presence and settings; 1.5 added ratings and view counts; 1.7 added comments and the owner's message), delete the old block, from its `FAMILY RECIPE BOX: ADD-ON` line down to just above the last two closing braces, and paste the new one in its place. ([`firestore.rules`](firestore.rules) shows the complete combined file, but its Bookshelf half is copied from Bookshelf's DEPLOY_README and may be older than what's live.)
+1. **Add the database rules.** Firebase Console → project `bookshelf-9a848` → Firestore Database → Rules. Paste the contents of [`firestore.recipe-box-addon.rules`](firestore.recipe-box-addon.rules) just above the last two closing braces `}` `}` of the rules that are already there, then click **Publish**. This leaves the live Bookshelf rules untouched. **When the add-on changes** (1.4 added notifications, presence and settings; 1.5 added ratings and view counts; 1.7 added comments and the owner's message; 1.8 added the record of who used the invite link), delete the old block, from its `FAMILY RECIPE BOX: ADD-ON` line down to just above the last two closing braces, and paste the new one in its place. ([`firestore.rules`](firestore.rules) shows the complete combined file, but its Bookshelf half is copied from Bookshelf's DEPLOY_README and may be older than what's live.)
 2. **Microsoft sign-in** works only if it is already turned on for Bookshelf. Nothing else changes in Firebase. `bensim123.github.io` is already an authorized domain, and the Cloudflare Worker already accepts requests from it.
 3. **Turn on GitHub Pages** for this repository: branch `main`, folder `/` (root).
 
